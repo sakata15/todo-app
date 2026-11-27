@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pink-todo-pwa-v3';
+const CACHE_NAME = 'pink-todo-pwa-v5';
 const ASSETS = [
   './',
   './index.html',

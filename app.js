@@ -1,6 +1,7 @@
 // 状態管理キー
 const STORAGE_KEY = 'modern_jp_todos_v3';
 const GROUPS_KEY = 'modern_jp_todo_groups_v1';
+const NOTIF_ENABLED_KEY = 'modern_jp_todo_notif_enabled_v1';
 
 // カラーパレット定義（優しいくすみパステル系）
 const GROUP_COLORS = [
@@ -28,6 +29,8 @@ let selectedNewGroupColor = 'rose';
 let editingGroupId = null;
 let editingGroupColor = 'rose';
 let toastTimer = null;
+let isNotificationEnabled = false;
+let notifCheckInterval = null;
 
 // DOM要素の取得
 const todoForm = document.getElementById('todo-form');
@@ -35,6 +38,7 @@ const todoInput = document.getElementById('todo-input');
 const todoGroupSelect = document.getElementById('todo-group');
 const todoPriority = document.getElementById('todo-priority');
 const todoDueDate = document.getElementById('todo-due-date');
+const todoDueTime = document.getElementById('todo-due-time');
 const todoList = document.getElementById('todo-list');
 const emptyState = document.getElementById('empty-state');
 const emptyTitle = document.getElementById('empty-title');
@@ -48,6 +52,10 @@ const progressScopeTitle = document.getElementById('progress-scope-title');
 const progressLabel = document.getElementById('progress-label');
 const currentDateEl = document.getElementById('current-date');
 const groupTabsContainer = document.getElementById('group-tabs');
+
+// 通知ボタン関連
+const notificationToggleBtn = document.getElementById('notification-toggle-btn');
+const notifLabel = document.getElementById('notif-label');
 
 // バックアップ・復元関連
 const exportBtn = document.getElementById('export-btn');
@@ -64,6 +72,7 @@ const editText = document.getElementById('edit-text');
 const editGroupSelect = document.getElementById('edit-group');
 const editPriority = document.getElementById('edit-priority');
 const editDueDate = document.getElementById('edit-due-date');
+const editDueTime = document.getElementById('edit-due-time');
 const cancelEditBtn = document.getElementById('cancel-edit-btn');
 
 // グループ管理モーダル関連
@@ -80,6 +89,7 @@ function init() {
   displayCurrentDate();
   loadGroups();
   loadTodos();
+  initNotificationState();
   renderGroupControls();
   renderTodos();
   registerServiceWorker();
@@ -93,6 +103,143 @@ function registerServiceWorker() {
         console.log('ServiceWorker registration skipped or failed:', err);
       });
     });
+  }
+}
+
+// 通知機能の初期化
+function initNotificationState() {
+  if (!('Notification' in window)) {
+    notificationToggleBtn.classList.add('opacity-50');
+    notifLabel.textContent = '通知非対応';
+    return;
+  }
+
+  const savedPref = localStorage.getItem(NOTIF_ENABLED_KEY) === 'true';
+  if (savedPref && Notification.permission === 'granted') {
+    isNotificationEnabled = true;
+    startNotificationWatcher();
+  } else {
+    isNotificationEnabled = false;
+  }
+  updateNotificationButtonUI();
+}
+
+function updateNotificationButtonUI() {
+  if (isNotificationEnabled) {
+    notificationToggleBtn.classList.remove('bg-white', 'text-stone-500', 'border-[#ebd5da]');
+    notificationToggleBtn.classList.add('bg-[#faeff1]', 'text-[#b56a78]', 'border-[#dfa4b0]');
+    notifLabel.textContent = '通知ON';
+  } else {
+    notificationToggleBtn.classList.add('bg-white', 'text-stone-500', 'border-[#ebd5da]');
+    notificationToggleBtn.classList.remove('bg-[#faeff1]', 'text-[#b56a78]', 'border-[#dfa4b0]');
+    notifLabel.textContent = '通知OFF';
+  }
+}
+
+// 通知ボタンのクリック処理
+notificationToggleBtn.addEventListener('click', async () => {
+  if (!('Notification' in window)) {
+    alert('お使いのブラウザは通知機能に対応していません。');
+    return;
+  }
+
+  if (isNotificationEnabled) {
+    // 通知をOFFにする
+    isNotificationEnabled = false;
+    localStorage.setItem(NOTIF_ENABLED_KEY, 'false');
+    stopNotificationWatcher();
+    updateNotificationButtonUI();
+    showToast('期限通知をOFFにしました');
+    return;
+  }
+
+  // 通知をONにする（権限リクエスト）
+  if (Notification.permission === 'denied') {
+    alert('ブラウザの設定で通知がブロックされています。URLバーの鍵マーク（サイト設定）から通知を「許可」に変更してください。');
+    return;
+  }
+
+  let permission = Notification.permission;
+  if (permission !== 'granted') {
+    permission = await Notification.requestPermission();
+  }
+
+  if (permission === 'granted') {
+    isNotificationEnabled = true;
+    localStorage.setItem(NOTIF_ENABLED_KEY, 'true');
+    updateNotificationButtonUI();
+    startNotificationWatcher();
+    showToast('期限通知をONにしました');
+
+    // テスト通知を送る
+    sendBrowserNotification('通知が有効になりました', 'タスクの期限時間になるとお知らせします。');
+  } else {
+    showToast('通知が許可されませんでした');
+  }
+});
+
+// ブラウザ通知の送信（Service Worker経由または標準Notification）
+function sendBrowserNotification(title, body) {
+  if (!isNotificationEnabled || Notification.permission !== 'granted') return;
+
+  const options = {
+    body: body,
+    icon: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='110' fill='%23d48c99'/%3E%3Cpath d='M160 264l64 64 128-144' fill='none' stroke='%23ffffff' stroke-width='44' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E",
+    badge: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='110' fill='%23d48c99'/%3E%3Cpath d='M160 264l64 64 128-144' fill='none' stroke='%23ffffff' stroke-width='44' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"
+  };
+
+  if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
+    navigator.serviceWorker.ready.then((reg) => {
+      reg.showNotification(title, options);
+    }).catch(() => {
+      new Notification(title, options);
+    });
+  } else {
+    new Notification(title, options);
+  }
+}
+
+// 期限時間の定期監視（10秒ごとにチェック）
+function startNotificationWatcher() {
+  stopNotificationWatcher();
+  checkDueNotifications();
+  notifCheckInterval = setInterval(checkDueNotifications, 10000);
+}
+
+function stopNotificationWatcher() {
+  if (notifCheckInterval) {
+    clearInterval(notifCheckInterval);
+    notifCheckInterval = null;
+  }
+}
+
+function checkDueNotifications() {
+  if (!isNotificationEnabled) return;
+
+  const now = new Date();
+  let updated = false;
+
+  todos = todos.map(todo => {
+    // 未完了・期限日あり・期限時間あり・まだ通知していないタスクが対象
+    if (!todo.completed && todo.dueDate && todo.dueTime && !todo.notified) {
+      const dueDateTime = new Date(`${todo.dueDate}T${todo.dueTime}:00`);
+      if (now >= dueDateTime) {
+        const grp = groups.find(g => g.id === todo.groupId);
+        const grpPrefix = grp ? `[${grp.name}] ` : '';
+        sendBrowserNotification(
+          `⏰ タスクの期限です (${todo.dueTime})`,
+          `${grpPrefix}${todo.text}`
+        );
+        updated = true;
+        return { ...todo, notified: true };
+      }
+    }
+    return todo;
+  });
+
+  if (updated) {
+    saveTodos();
+    renderTodos();
   }
 }
 
@@ -233,9 +380,9 @@ function loadTodos() {
   } else {
     const todayStr = new Date().toISOString().split('T')[0];
     todos = [
-      { id: '1', text: 'プロジェクトの企画書を作成する', groupId: 'work', priority: 'high', dueDate: todayStr, completed: false },
-      { id: '2', text: '週末のカフェの予約をする', groupId: 'private', priority: 'medium', dueDate: '', completed: false },
-      { id: '3', text: 'コーヒー豆とミルクを買う', groupId: 'shopping', priority: 'low', dueDate: '', completed: true }
+      { id: '1', text: 'プロジェクトの企画書を作成する', groupId: 'work', priority: 'high', dueDate: todayStr, dueTime: '17:00', completed: false, notified: false },
+      { id: '2', text: '週末のカフェの予約をする', groupId: 'private', priority: 'medium', dueDate: '', dueTime: '', completed: false, notified: false },
+      { id: '3', text: 'コーヒー豆とミルクを買う', groupId: 'shopping', priority: 'low', dueDate: '', dueTime: '', completed: true, notified: false }
     ];
     saveTodos();
   }
@@ -318,13 +465,26 @@ todoForm.addEventListener('submit', (e) => {
   const text = todoInput.value.trim();
   if (!text) return;
 
+  // 時間だけ指定して日付が空だった場合は、今日の日付を自動補完する
+  let dueDateVal = todoDueDate.value;
+  const dueTimeVal = todoDueTime.value;
+  if (!dueDateVal && dueTimeVal) {
+    const now = new Date();
+    const yyyy = now.getFullYear();
+    const mm = String(now.getMonth() + 1).padStart(2, '0');
+    const dd = String(now.getDate()).padStart(2, '0');
+    dueDateVal = `${yyyy}-${mm}-${dd}`;
+  }
+
   const newTodo = {
     id: Date.now().toString(),
     text: text,
     groupId: todoGroupSelect.value || (groups[0] ? groups[0].id : 'other'),
     priority: todoPriority.value,
-    dueDate: todoDueDate.value,
-    completed: false
+    dueDate: dueDateVal,
+    dueTime: dueTimeVal,
+    completed: false,
+    notified: false
   };
 
   todos.unshift(newTodo);
@@ -332,8 +492,14 @@ todoForm.addEventListener('submit', (e) => {
   renderGroupControls();
   renderTodos();
 
+  // 通知ONで時間指定があるのにまだ通知OFFなら軽く案内
+  if (dueTimeVal && !isNotificationEnabled) {
+    showToast('右上の「通知OFF」を押すと期限時間に通知が届きます');
+  }
+
   todoInput.value = '';
   todoDueDate.value = '';
+  todoDueTime.value = '';
   todoPriority.value = 'medium';
   todoInput.focus();
 });
@@ -393,6 +559,7 @@ function openEditModal(id) {
   editGroupSelect.value = groups.some(g => g.id === todo.groupId) ? todo.groupId : (groups[0]?.id || '');
   editPriority.value = todo.priority;
   editDueDate.value = todo.dueDate || '';
+  editDueTime.value = todo.dueTime || '';
 
   editModal.classList.remove('hidden');
   editModal.classList.add('flex');
@@ -415,17 +582,30 @@ editForm.addEventListener('submit', (e) => {
   const text = editText.value.trim();
   if (!text) return;
 
-  todos = todos.map(todo =>
-    todo.id === id
-      ? {
-          ...todo,
-          text,
-          groupId: editGroupSelect.value,
-          priority: editPriority.value,
-          dueDate: editDueDate.value
-        }
-      : todo
-  );
+  let newDueDate = editDueDate.value;
+  const newDueTime = editDueTime.value;
+  if (!newDueDate && newDueTime) {
+    const now = new Date();
+    const yyyy = now.getFullYear();
+    const mm = String(now.getMonth() + 1).padStart(2, '0');
+    const dd = String(now.getDate()).padStart(2, '0');
+    newDueDate = `${yyyy}-${mm}-${dd}`;
+  }
+
+  todos = todos.map(todo => {
+    if (todo.id !== id) return todo;
+    // 日時が変更された場合は通知済みフラグをリセットする
+    const isDateTimeChanged = todo.dueDate !== newDueDate || todo.dueTime !== newDueTime;
+    return {
+      ...todo,
+      text,
+      groupId: editGroupSelect.value,
+      priority: editPriority.value,
+      dueDate: newDueDate,
+      dueTime: newDueTime,
+      notified: isDateTimeChanged ? false : todo.notified
+    };
+  });
 
   saveTodos();
   renderGroupControls();
@@ -471,7 +651,6 @@ function renderColorPicker() {
   });
 }
 
-// グループの並び替え処理
 function moveGroup(index, direction) {
   const targetIndex = index + direction;
   if (targetIndex < 0 || targetIndex >= groups.length) return;
@@ -485,7 +664,6 @@ function moveGroup(index, direction) {
   renderGroupControls();
 }
 
-// 登録済みグループ一覧の描画（並び替え・名前変更・カラー変更・削除）
 function renderManageGroupList() {
   manageGroupList.innerHTML = groups.map((g, index) => {
     const colorCfg = getColorConfig(g.color);
@@ -494,7 +672,6 @@ function renderManageGroupList() {
     const isFirst = index === 0;
     const isLast = index === groups.length - 1;
 
-    // 名前・カラー編集中モード
     if (editingGroupId === g.id) {
       return `
         <li class="p-3 rounded-xl bg-[#fdf8f9] border border-[#dfa4b0] space-y-2.5">
@@ -525,11 +702,9 @@ function renderManageGroupList() {
       `;
     }
 
-    // 通常表示モード
     return `
       <li class="flex items-center justify-between px-3 py-2 rounded-xl bg-white border border-[#f2e2e5] gap-2">
         <div class="flex items-center gap-2 min-w-0">
-          <!-- 並び替えボタン（↑↓） -->
           <div class="flex flex-col shrink-0">
             <button type="button" data-move-up="${index}" ${isFirst ? 'disabled' : ''} title="上へ移動"
               class="move-up-btn p-0.5 leading-none rounded text-stone-400 hover:text-[#b56a78] hover:bg-[#faeff1] disabled:opacity-25 disabled:pointer-events-none transition cursor-pointer">
@@ -560,7 +735,6 @@ function renderManageGroupList() {
     `;
   }).join('');
 
-  // 並び替えイベント
   document.querySelectorAll('.move-up-btn').forEach(btn => {
     btn.addEventListener('click', () => moveGroup(Number(btn.dataset.moveUp), -1));
   });
@@ -568,7 +742,6 @@ function renderManageGroupList() {
     btn.addEventListener('click', () => moveGroup(Number(btn.dataset.moveDown), 1));
   });
 
-  // 編集開始イベント
   document.querySelectorAll('.edit-group-btn').forEach(btn => {
     btn.addEventListener('click', () => {
       const target = groups.find(g => g.id === btn.dataset.editGroup);
@@ -584,7 +757,6 @@ function renderManageGroupList() {
     });
   });
 
-  // 編集中のカラー変更・保存・取消イベント
   if (editingGroupId) {
     document.querySelectorAll('.edit-color-opt').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -630,7 +802,6 @@ function renderManageGroupList() {
     }
   }
 
-  // 削除イベント
   document.querySelectorAll('.del-group-btn').forEach(btn => {
     btn.addEventListener('click', () => {
       const targetId = btn.dataset.delGroup;
@@ -698,36 +869,58 @@ function getGroupBadge(groupId) {
   `;
 }
 
-// 期限日のフォーマットと期限切れ判定
-function formatDueDate(dateStr, isCompleted) {
-  if (!dateStr) return '';
+// 期限日・時間のフォーマットと期限切れ判定
+function formatDueDateTime(dateStr, timeStr, isCompleted) {
+  if (!dateStr && !timeStr) return '';
 
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const due = new Date(dateStr + 'T00:00:00');
-
-  const month = due.getMonth() + 1;
-  const day = due.getDate();
-  const formatted = `${month}/${day}`;
-
-  const isOverdue = !isCompleted && due < today;
-  const isToday = !isCompleted && due.getTime() === today.getTime();
+  const now = new Date();
+  const todayStart = new Date();
+  todayStart.setHours(0, 0, 0, 0);
 
   let colorClass = 'text-stone-400 bg-[#f9f3f4] border-[#efe3e6]';
-  let label = formatted;
+  let label = '';
 
-  if (isOverdue) {
-    colorClass = 'text-[#c45c6e] bg-[#fcebef] border-[#f5d3dc] font-semibold';
-    label = `期限切れ (${formatted})`;
-  } else if (isToday) {
-    colorClass = 'text-[#bd7b58] bg-[#fcf4ee] border-[#f5e1d3] font-semibold';
-    label = `今日まで`;
+  if (dateStr) {
+    const dueDateObj = new Date(dateStr + 'T00:00:00');
+    const month = dueDateObj.getMonth() + 1;
+    const day = dueDateObj.getDate();
+    const formattedDate = `${month}/${day}`;
+    const isSameDay = dueDateObj.getTime() === todayStart.getTime();
+
+    if (timeStr) {
+      const dueDateTime = new Date(`${dateStr}T${timeStr}:00`);
+      const isOverdue = !isCompleted && dueDateTime < now;
+
+      if (isOverdue) {
+        colorClass = 'text-[#c45c6e] bg-[#fcebef] border-[#f5d3dc] font-semibold';
+        label = `期限切れ (${formattedDate} ${timeStr})`;
+      } else if (isSameDay) {
+        colorClass = 'text-[#bd7b58] bg-[#fcf4ee] border-[#f5e1d3] font-semibold';
+        label = `今日 ${timeStr}`;
+      } else {
+        label = `${formattedDate} ${timeStr}`;
+      }
+    } else {
+      const isOverdue = !isCompleted && dueDateObj < todayStart;
+
+      if (isOverdue) {
+        colorClass = 'text-[#c45c6e] bg-[#fcebef] border-[#f5d3dc] font-semibold';
+        label = `期限切れ (${formattedDate})`;
+      } else if (isSameDay) {
+        colorClass = 'text-[#bd7b58] bg-[#fcf4ee] border-[#f5e1d3] font-semibold';
+        label = `今日まで`;
+      } else {
+        label = formattedDate;
+      }
+    }
+  } else if (timeStr) {
+    label = timeStr;
   }
 
   return `
     <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] border ${colorClass}">
       <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-        <path stroke-linecap="round" stroke-linejoin="round" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path>
+        <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path>
       </svg>
       ${label}
     </span>
@@ -822,7 +1015,7 @@ function renderTodos() {
           <div class="flex flex-wrap items-center gap-1.5 mt-1.5">
             ${getGroupBadge(todo.groupId)}
             ${getPriorityBadge(todo.priority)}
-            ${formatDueDate(todo.dueDate, todo.completed)}
+            ${formatDueDateTime(todo.dueDate, todo.dueTime, todo.completed)}
           </div>
         </div>
       </div>
