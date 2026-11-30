@@ -197,7 +197,6 @@ function getDisplayTodos(scopedTodos) {
     });
   }
 
-  // 'priority' モード：高 -> 中 -> 低 の順（同じ優先度内では元の手動順を維持）
   return [...filtered].sort((a, b) => {
     const rankA = getPriorityRank(a.priority);
     const rankB = getPriorityRank(b.priority);
@@ -211,17 +210,15 @@ function canSwapTodos(todoA, todoB) {
   if (!todoA || !todoB || todoA.id === todoB.id) return false;
   if (sortMode === 'manual') return true;
   if (sortMode === 'dueDate') {
-    // 期限なしタスク同士のみ入れ替え可能
     return !todoA.dueDate && !todoB.dueDate;
   }
   if (sortMode === 'priority') {
-    // 同じ優先度同士のみ入れ替え可能
     return getPriorityRank(todoA.priority) === getPriorityRank(todoB.priority);
   }
   return false;
 }
 
-// タスクの順番入れ替え（idA を idB の位置に移動）
+// タスクの順番入れ替え
 function swapTodoOrder(idA, idB) {
   if (!idA || !idB || idA === idB) return;
   const idxA = todos.findIndex(t => t.id === idA);
@@ -235,7 +232,7 @@ function swapTodoOrder(idA, idB) {
   renderTodos();
 }
 
-// ボタンによる上下移動（現在画面に表示されているリストの隣と入れ替える）
+// ボタンによる上下移動
 function moveTodoRelative(todoId, direction) {
   const scopedTodos = currentGroup === 'all'
     ? todos
@@ -518,11 +515,12 @@ function loadTodos() {
       todos = [];
     }
   } else {
-    const todayStr = new Date().toISOString().split('T')[0];
+    const now = new Date();
+    const todayStr = now.toISOString().split('T')[0];
     todos = [
-      { id: '1', text: 'プロジェクトの企画書を作成する', groupId: 'work', priority: 'high', dueDate: todayStr, dueTime: '17:00', completed: false, notified: false },
-      { id: '2', text: '週末のカフェの予約をする', groupId: 'private', priority: 'medium', dueDate: '', dueTime: '', completed: false, notified: false },
-      { id: '3', text: 'コーヒー豆とミルクを買う', groupId: 'shopping', priority: 'low', dueDate: '', dueTime: '', completed: true, notified: false }
+      { id: '1', text: 'プロジェクトの企画書を作成する', groupId: 'work', priority: 'high', dueDate: todayStr, dueTime: '17:00', completed: false, completedAt: null, notified: false },
+      { id: '2', text: '週末のカフェの予約をする', groupId: 'private', priority: 'medium', dueDate: '', dueTime: '', completed: false, completedAt: null, notified: false },
+      { id: '3', text: 'コーヒー豆とミルクを買う', groupId: 'shopping', priority: 'low', dueDate: '', dueTime: '', completed: true, completedAt: now.toISOString(), notified: false }
     ];
     saveTodos();
   }
@@ -623,6 +621,7 @@ todoForm.addEventListener('submit', (e) => {
     dueDate: dueDateVal,
     dueTime: dueTimeVal,
     completed: false,
+    completedAt: null,
     notified: false
   };
 
@@ -642,11 +641,17 @@ todoForm.addEventListener('submit', (e) => {
   todoInput.focus();
 });
 
-// 完了状態の切り替え
+// 完了状態の切り替え（完了日時を記録・解除）
 function toggleTodo(id) {
-  todos = todos.map(todo =>
-    todo.id === id ? { ...todo, completed: !todo.completed } : todo
-  );
+  todos = todos.map(todo => {
+    if (todo.id !== id) return todo;
+    const nextCompleted = !todo.completed;
+    return {
+      ...todo,
+      completed: nextCompleted,
+      completedAt: nextCompleted ? new Date().toISOString() : null
+    };
+  });
   saveTodos();
   renderGroupControls();
   renderTodos();
@@ -1064,6 +1069,28 @@ function formatDueDateTime(dateStr, timeStr, isCompleted) {
   `;
 }
 
+// 完了日時のフォーマット表示
+function formatCompletedAt(isoStr, isCompleted) {
+  if (!isCompleted || !isoStr) return '';
+
+  const d = new Date(isoStr);
+  if (isNaN(d.getTime())) return '';
+
+  const month = d.getMonth() + 1;
+  const day = d.getDate();
+  const hours = String(d.getHours()).padStart(2, '0');
+  const minutes = String(d.getMinutes()).padStart(2, '0');
+
+  return `
+    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-[#f1f6f3] text-[#5e856f] border border-[#dce8e1]">
+      <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"></path>
+      </svg>
+      完了: ${month}/${day} ${hours}:${minutes}
+    </span>
+  `;
+}
+
 // HTMLエスケープ処理
 function escapeHtml(str) {
   return str.replace(/[&<>"']/g, function (match) {
@@ -1131,10 +1158,6 @@ function renderTodos() {
     const prevTodo = idx > 0 ? filteredTodos[idx - 1] : null;
     const nextTodo = idx < filteredTodos.length - 1 ? filteredTodos[idx + 1] : null;
 
-    // 並び替え可否判定
-    // ・手動順モード：すべてのタスクを自由に上下移動可能
-    // ・期限が近い順モード：期限がないタスク同士のみ上下移動可能
-    // ・優先度が高い順モード：同じ優先度のタスク同士のみ上下移動可能
     const canMoveUp = canSwapTodos(todo, prevTodo);
     const canMoveDown = canSwapTodos(todo, nextTodo);
     const isMovableItem =
@@ -1184,6 +1207,7 @@ function renderTodos() {
               ${getGroupBadge(todo.groupId)}
               ${getPriorityBadge(todo.priority)}
               ${formatDueDateTime(todo.dueDate, todo.dueTime, todo.completed)}
+              ${formatCompletedAt(todo.completedAt, todo.completed)}
             </div>
           </div>
         </div>
