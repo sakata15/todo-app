@@ -135,7 +135,6 @@ function getNextDueDate(baseDateStr, repeatType) {
   } else if (repeatType === 'monthly') {
     const origDay = base.getDate();
     base.setMonth(base.getMonth() + 1);
-    // 月末日調整（例: 1/31 -> 2/28）
     if (base.getDate() < origDay) {
       base.setDate(0);
     }
@@ -673,10 +672,10 @@ function duplicateTodo(id) {
     id: Date.now().toString() + '_' + Math.random().toString(36).slice(2, 6),
     completed: false,
     completedAt: null,
-    notified: false
+    notified: false,
+    repeatSpawned: false
   };
 
-  // 元のタスクのすぐ上に挿入
   const targetIdx = todos.findIndex(t => t.id === id);
   if (targetIdx !== -1) {
     todos.splice(targetIdx, 0, copiedTodo);
@@ -699,7 +698,6 @@ function toggleTodo(id) {
     const nextCompleted = !todo.completed;
     const repeatType = todo.repeat || 'none';
 
-    // 未完了 -> 完了 に切り替わり、かつ繰り返し設定があり、まだ次回分を生成していない場合
     if (nextCompleted && repeatType !== 'none' && !todo.repeatSpawned) {
       const nextDate = getNextDueDate(todo.dueDate, repeatType);
       spawnedNextTodo = {
