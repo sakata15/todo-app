@@ -133,17 +133,29 @@
       </div>
     </form>
 
-    <!-- フィルター＆操作バー -->
+    <!-- フィルター＆並び替え＆操作バー -->
     <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
-      <div class="inline-flex p-1 bg-[#f8eff1] rounded-xl border border-[#f0e1e5]" role="tablist">
-        <button type="button" data-filter="all" class="filter-btn active px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer bg-white text-[#b56a78] shadow-sm">
-          すべて
-        </button>
-        <button type="button" data-filter="active" class="filter-btn px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer text-stone-500 hover:text-stone-700">
-          未完了
-        </button>
-        <button type="button" data-filter="completed" class="filter-btn px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer text-stone-500 hover:text-stone-700">
-          完了
+      <div class="flex flex-wrap items-center gap-2">
+        <!-- ステータスフィルター -->
+        <div class="inline-flex p-1 bg-[#f8eff1] rounded-xl border border-[#f0e1e5]" role="tablist">
+          <button type="button" data-filter="all" class="filter-btn active px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer bg-white text-[#b56a78] shadow-sm">
+            すべて
+          </button>
+          <button type="button" data-filter="active" class="filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer text-stone-500 hover:text-stone-700">
+            未完了
+          </button>
+          <button type="button" data-filter="completed" class="filter-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer text-stone-500 hover:text-stone-700">
+            完了
+          </button>
+        </div>
+
+        <!-- 並び替えモード切り替え -->
+        <button type="button" id="sort-toggle-btn" title="並び順を切り替え"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer bg-white text-stone-600 border-[#ebd5da] hover:bg-[#faeff1]">
+          <svg class="w-3.5 h-3.5 text-[#c77988]" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M3 4h13M3 8h9m-9 4h6m4 0l4-4m0 0l4 4m-4-4v12"></path>
+          </svg>
+          <span id="sort-label">手動順</span>
         </button>
       </div>
 

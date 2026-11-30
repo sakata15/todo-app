@@ -2,6 +2,7 @@
 const STORAGE_KEY = 'modern_jp_todos_v3';
 const GROUPS_KEY = 'modern_jp_todo_groups_v1';
 const NOTIF_ENABLED_KEY = 'modern_jp_todo_notif_enabled_v1';
+const SORT_MODE_KEY = 'modern_jp_todo_sort_mode_v1';
 
 // カラーパレット定義（優しいくすみパステル系）
 const GROUP_COLORS = [
@@ -25,12 +26,14 @@ let groups = [];
 let todos = [];
 let currentFilter = 'all';
 let currentGroup = 'all';
+let sortMode = 'manual'; // 'manual' | 'dueDate'
 let selectedNewGroupColor = 'rose';
 let editingGroupId = null;
 let editingGroupColor = 'rose';
 let toastTimer = null;
 let isNotificationEnabled = false;
 let notifCheckInterval = null;
+let draggedTodoId = null;
 
 // DOM要素の取得
 const todoForm = document.getElementById('todo-form');
@@ -52,6 +55,10 @@ const progressScopeTitle = document.getElementById('progress-scope-title');
 const progressLabel = document.getElementById('progress-label');
 const currentDateEl = document.getElementById('current-date');
 const groupTabsContainer = document.getElementById('group-tabs');
+
+// 並び替えボタン関連
+const sortToggleBtn = document.getElementById('sort-toggle-btn');
+const sortLabel = document.getElementById('sort-label');
 
 // 通知ボタン関連
 const notificationToggleBtn = document.getElementById('notification-toggle-btn');
@@ -89,6 +96,7 @@ function init() {
   displayCurrentDate();
   loadGroups();
   loadTodos();
+  initSortMode();
   initNotificationState();
   renderGroupControls();
   renderTodos();
@@ -104,6 +112,100 @@ function registerServiceWorker() {
       });
     });
   }
+}
+
+// 並び替えモードの初期化と切り替え
+function initSortMode() {
+  const saved = localStorage.getItem(SORT_MODE_KEY);
+  if (saved === 'dueDate' || saved === 'manual') {
+    sortMode = saved;
+  }
+  updateSortButtonUI();
+}
+
+function updateSortButtonUI() {
+  if (sortMode === 'dueDate') {
+    sortToggleBtn.classList.remove('bg-white', 'text-stone-600', 'border-[#ebd5da]');
+    sortToggleBtn.classList.add('bg-[#faeff1]', 'text-[#b56a78]', 'border-[#dfa4b0]');
+    sortLabel.textContent = '期限が近い順';
+  } else {
+    sortToggleBtn.classList.add('bg-white', 'text-stone-600', 'border-[#ebd5da]');
+    sortToggleBtn.classList.remove('bg-[#faeff1]', 'text-[#b56a78]', 'border-[#dfa4b0]');
+    sortLabel.textContent = '手動順';
+  }
+}
+
+sortToggleBtn.addEventListener('click', () => {
+  sortMode = sortMode === 'manual' ? 'dueDate' : 'manual';
+  localStorage.setItem(SORT_MODE_KEY, sortMode);
+  updateSortButtonUI();
+  renderTodos();
+  showToast(sortMode === 'dueDate' ? '期限が近い順に並び替えました' : '手動の並び順に戻しました');
+});
+
+// 期限が近い順に並べるための比較値（タイムスタンプ）を計算
+function getDueTimestamp(todo) {
+  if (!todo.dueDate) return Infinity; // 期限なしは一番後ろ
+  const timePart = todo.dueTime ? `${todo.dueTime}:00` : '23:59:59';
+  const dt = new Date(`${todo.dueDate}T${timePart}`);
+  return isNaN(dt.getTime()) ? Infinity : dt.getTime();
+}
+
+// 表示用タスクリストの取得（フィルタリング＋ソート）
+function getDisplayTodos(scopedTodos) {
+  const filtered = scopedTodos.filter(todo => {
+    if (currentFilter === 'active') return !todo.completed;
+    if (currentFilter === 'completed') return todo.completed;
+    return true;
+  });
+
+  if (sortMode === 'manual') {
+    return filtered;
+  }
+
+  // 'dueDate' モード：期限ありを昇順にし、期限なしは元の手動順を保ったまま下に配置
+  return [...filtered].sort((a, b) => {
+    const timeA = getDueTimestamp(a);
+    const timeB = getDueTimestamp(b);
+    if (timeA === timeB) return 0; // 両方期限なし、または同じ日時は元の並び順を維持
+    return timeA - timeB;
+  });
+}
+
+// タスクの順番入れ替え（idA を idB の位置に移動）
+function swapTodoOrder(idA, idB) {
+  if (!idA || !idB || idA === idB) return;
+  const idxA = todos.findIndex(t => t.id === idA);
+  const idxB = todos.findIndex(t => t.id === idB);
+  if (idxA === -1 || idxB === -1) return;
+
+  const [moved] = todos.splice(idxA, 1);
+  todos.splice(idxB, 0, moved);
+
+  saveTodos();
+  renderTodos();
+}
+
+// ボタンによる上下移動（現在画面に表示されているリストの隣と入れ替える）
+function moveTodoRelative(todoId, direction) {
+  const scopedTodos = currentGroup === 'all'
+    ? todos
+    : todos.filter(t => t.groupId === currentGroup);
+  const displayList = getDisplayTodos(scopedTodos);
+
+  const currentIndex = displayList.findIndex(t => t.id === todoId);
+  const targetIndex = currentIndex + direction;
+  if (currentIndex === -1 || targetIndex < 0 || targetIndex >= displayList.length) return;
+
+  const currentTodo = displayList[currentIndex];
+  const targetTodo = displayList[targetIndex];
+
+  // 「期限が近い順」のときは、期限なしタスク同士のみ入れ替え許可
+  if (sortMode === 'dueDate' && (currentTodo.dueDate || targetTodo.dueDate)) {
+    return;
+  }
+
+  swapTodoOrder(currentTodo.id, targetTodo.id);
 }
 
 // 通知機能の初期化
@@ -136,7 +238,6 @@ function updateNotificationButtonUI() {
   }
 }
 
-// 通知ボタンのクリック処理
 notificationToggleBtn.addEventListener('click', async () => {
   if (!('Notification' in window)) {
     alert('お使いのブラウザは通知機能に対応していません。');
@@ -144,7 +245,6 @@ notificationToggleBtn.addEventListener('click', async () => {
   }
 
   if (isNotificationEnabled) {
-    // 通知をOFFにする
     isNotificationEnabled = false;
     localStorage.setItem(NOTIF_ENABLED_KEY, 'false');
     stopNotificationWatcher();
@@ -153,7 +253,6 @@ notificationToggleBtn.addEventListener('click', async () => {
     return;
   }
 
-  // 通知をONにする（権限リクエスト）
   if (Notification.permission === 'denied') {
     alert('ブラウザの設定で通知がブロックされています。URLバーの鍵マーク（サイト設定）から通知を「許可」に変更してください。');
     return;
@@ -170,15 +269,12 @@ notificationToggleBtn.addEventListener('click', async () => {
     updateNotificationButtonUI();
     startNotificationWatcher();
     showToast('期限通知をONにしました');
-
-    // テスト通知を送る
     sendBrowserNotification('通知が有効になりました', 'タスクの期限時間になるとお知らせします。');
   } else {
     showToast('通知が許可されませんでした');
   }
 });
 
-// ブラウザ通知の送信（Service Worker経由または標準Notification）
 function sendBrowserNotification(title, body) {
   if (!isNotificationEnabled || Notification.permission !== 'granted') return;
 
@@ -199,7 +295,6 @@ function sendBrowserNotification(title, body) {
   }
 }
 
-// 期限時間の定期監視（10秒ごとにチェック）
 function startNotificationWatcher() {
   stopNotificationWatcher();
   checkDueNotifications();
@@ -220,7 +315,6 @@ function checkDueNotifications() {
   let updated = false;
 
   todos = todos.map(todo => {
-    // 未完了・期限日あり・期限時間あり・まだ通知していないタスクが対象
     if (!todo.completed && todo.dueDate && todo.dueTime && !todo.notified) {
       const dueDateTime = new Date(`${todo.dueDate}T${todo.dueTime}:00`);
       if (now >= dueDateTime) {
@@ -465,7 +559,6 @@ todoForm.addEventListener('submit', (e) => {
   const text = todoInput.value.trim();
   if (!text) return;
 
-  // 時間だけ指定して日付が空だった場合は、今日の日付を自動補完する
   let dueDateVal = todoDueDate.value;
   const dueTimeVal = todoDueTime.value;
   if (!dueDateVal && dueTimeVal) {
@@ -492,7 +585,6 @@ todoForm.addEventListener('submit', (e) => {
   renderGroupControls();
   renderTodos();
 
-  // 通知ONで時間指定があるのにまだ通知OFFなら軽く案内
   if (dueTimeVal && !isNotificationEnabled) {
     showToast('右上の「通知OFF」を押すと期限時間に通知が届きます');
   }
@@ -594,7 +686,6 @@ editForm.addEventListener('submit', (e) => {
 
   todos = todos.map(todo => {
     if (todo.id !== id) return todo;
-    // 日時が変更された場合は通知済みフラグをリセットする
     const isDateTimeChanged = todo.dueDate !== newDueDate || todo.dueTime !== newDueTime;
     return {
       ...todo,
@@ -971,11 +1062,7 @@ function renderTodos() {
     clearCompletedBtn.classList.add('hidden');
   }
 
-  const filteredTodos = scopedTodos.filter(todo => {
-    if (currentFilter === 'active') return !todo.completed;
-    if (currentFilter === 'completed') return todo.completed;
-    return true;
-  });
+  const filteredTodos = getDisplayTodos(scopedTodos);
 
   if (filteredTodos.length === 0) {
     todoList.innerHTML = '';
@@ -994,49 +1081,132 @@ function renderTodos() {
 
   emptyState.classList.add('hidden');
 
-  todoList.innerHTML = filteredTodos.map(todo => `
-    <li class="group bg-white rounded-2xl p-3.5 sm:p-4 shadow-xs shadow-[#e6cfd4]/40 border border-[#f2e2e5] hover:border-[#e3b8c1] transition-all flex items-center justify-between gap-3 animate-slide-in ${todo.completed ? 'bg-[#fcf8f9]' : ''}">
-      <div class="flex items-start sm:items-center gap-3.5 flex-1 min-w-0">
-        <!-- カスタムチェックボックス -->
-        <label class="relative flex items-center justify-center cursor-pointer mt-0.5 sm:mt-0 shrink-0">
-          <input type="checkbox" class="sr-only checkbox-custom" ${todo.completed ? 'checked' : ''} onchange="toggleTodo('${todo.id}')">
-          <div class="w-5 h-5 rounded-full border-2 border-[#dcc2c7] flex items-center justify-center transition-colors hover:border-[#d48c99]">
-            <svg class="w-3 h-3 text-white check-icon" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"></path>
-            </svg>
-          </div>
-        </label>
+  todoList.innerHTML = filteredTodos.map((todo, idx) => {
+    const prevTodo = idx > 0 ? filteredTodos[idx - 1] : null;
+    const nextTodo = idx < filteredTodos.length - 1 ? filteredTodos[idx + 1] : null;
 
-        <!-- タスク本文＆メタ情報 -->
-        <div class="flex-1 min-w-0">
-          <p class="text-sm sm:text-base font-medium break-words transition-all ${todo.completed ? 'line-through text-stone-400' : 'text-stone-700'}">
-            ${escapeHtml(todo.text)}
-          </p>
-          <div class="flex flex-wrap items-center gap-1.5 mt-1.5">
-            ${getGroupBadge(todo.groupId)}
-            ${getPriorityBadge(todo.priority)}
-            ${formatDueDateTime(todo.dueDate, todo.dueTime, todo.completed)}
+    // 並び替え可否判定
+    // ・手動順モード：すべてのタスクを自由に上下移動可能
+    // ・期限が近い順モード：期限がないタスク同士のみ上下移動可能
+    const isMovableItem = sortMode === 'manual' || !todo.dueDate;
+    const canMoveUp = isMovableItem && prevTodo && (sortMode === 'manual' || !prevTodo.dueDate);
+    const canMoveDown = isMovableItem && nextTodo && (sortMode === 'manual' || !nextTodo.dueDate);
+
+    const reorderControlsHtml = isMovableItem ? `
+      <div class="flex flex-col items-center justify-center shrink-0 -ml-1 mr-0.5 text-stone-300">
+        <button type="button" onclick="moveTodoRelative('${todo.id}', -1)" ${canMoveUp ? '' : 'disabled'} title="上へ移動"
+          class="p-0.5 leading-none rounded hover:text-[#b56a78] hover:bg-[#faeff1] disabled:opacity-25 disabled:pointer-events-none transition cursor-pointer">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M5 15l7-7 7 7"></path>
+          </svg>
+        </button>
+        <button type="button" onclick="moveTodoRelative('${todo.id}', 1)" ${canMoveDown ? '' : 'disabled'} title="下へ移動"
+          class="p-0.5 leading-none rounded hover:text-[#b56a78] hover:bg-[#faeff1] disabled:opacity-25 disabled:pointer-events-none transition cursor-pointer">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"></path>
+          </svg>
+        </button>
+      </div>
+    ` : '';
+
+    return `
+      <li data-todo-id="${todo.id}" ${isMovableItem ? 'draggable="true"' : ''}
+        class="todo-item group bg-white rounded-2xl p-3.5 sm:p-4 shadow-xs shadow-[#e6cfd4]/40 border border-[#f2e2e5] hover:border-[#e3b8c1] transition-all flex items-center justify-between gap-3 animate-slide-in ${todo.completed ? 'bg-[#fcf8f9]' : ''} ${isMovableItem ? 'cursor-grab active:cursor-grabbing' : ''}">
+        <div class="flex items-center gap-2.5 sm:gap-3 flex-1 min-w-0">
+          ${reorderControlsHtml}
+
+          <!-- カスタムチェックボックス -->
+          <label class="relative flex items-center justify-center cursor-pointer shrink-0">
+            <input type="checkbox" class="sr-only checkbox-custom" ${todo.completed ? 'checked' : ''} onchange="toggleTodo('${todo.id}')">
+            <div class="w-5 h-5 rounded-full border-2 border-[#dcc2c7] flex items-center justify-center transition-colors hover:border-[#d48c99]">
+              <svg class="w-3 h-3 text-white check-icon" fill="none" stroke="currentColor" stroke-width="3" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"></path>
+              </svg>
+            </div>
+          </label>
+
+          <!-- タスク本文＆メタ情報 -->
+          <div class="flex-1 min-w-0">
+            <p class="text-sm sm:text-base font-medium break-words transition-all ${todo.completed ? 'line-through text-stone-400' : 'text-stone-700'}">
+              ${escapeHtml(todo.text)}
+            </p>
+            <div class="flex flex-wrap items-center gap-1.5 mt-1.5">
+              ${getGroupBadge(todo.groupId)}
+              ${getPriorityBadge(todo.priority)}
+              ${formatDueDateTime(todo.dueDate, todo.dueTime, todo.completed)}
+            </div>
           </div>
         </div>
-      </div>
 
-      <!-- アクションボタン -->
-      <div class="flex items-center gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity shrink-0">
-        <button type="button" onclick="openEditModal('${todo.id}')" title="編集"
-          class="p-2 text-stone-400 hover:text-[#b56a78] hover:bg-[#faeff1] rounded-xl transition cursor-pointer">
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path>
-          </svg>
-        </button>
-        <button type="button" onclick="deleteTodo('${todo.id}')" title="削除"
-          class="p-2 text-stone-400 hover:text-[#c45c6e] hover:bg-[#fcebef] rounded-xl transition cursor-pointer">
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path>
-          </svg>
-        </button>
-      </div>
-    </li>
-  `).join('');
+        <!-- アクションボタン -->
+        <div class="flex items-center gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity shrink-0">
+          <button type="button" onclick="openEditModal('${todo.id}')" title="編集"
+            class="p-2 text-stone-400 hover:text-[#b56a78] hover:bg-[#faeff1] rounded-xl transition cursor-pointer">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"></path>
+            </svg>
+          </button>
+          <button type="button" onclick="deleteTodo('${todo.id}')" title="削除"
+            class="p-2 text-stone-400 hover:text-[#c45c6e] hover:bg-[#fcebef] rounded-xl transition cursor-pointer">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path>
+            </svg>
+          </button>
+        </div>
+      </li>
+    `;
+  }).join('');
+
+  attachDragAndDropEvents();
+}
+
+// ドラッグ＆ドロップによる並び替えイベント設定
+function attachDragAndDropEvents() {
+  const items = document.querySelectorAll('.todo-item[draggable="true"]');
+  items.forEach(item => {
+    item.addEventListener('dragstart', (e) => {
+      draggedTodoId = item.dataset.todoId;
+      item.classList.add('opacity-50', 'scale-[0.99]');
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', draggedTodoId);
+      }
+    });
+
+    item.addEventListener('dragend', () => {
+      draggedTodoId = null;
+      item.classList.remove('opacity-50', 'scale-[0.99]');
+      document.querySelectorAll('.todo-item').forEach(el => {
+        el.classList.remove('border-[#d48c99]', 'bg-[#fdf6f8]');
+      });
+    });
+
+    item.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      if (!draggedTodoId || draggedTodoId === item.dataset.todoId) return;
+      item.classList.add('border-[#d48c99]', 'bg-[#fdf6f8]');
+    });
+
+    item.addEventListener('dragleave', () => {
+      item.classList.remove('border-[#d48c99]', 'bg-[#fdf6f8]');
+    });
+
+    item.addEventListener('drop', (e) => {
+      e.preventDefault();
+      item.classList.remove('border-[#d48c99]', 'bg-[#fdf6f8]');
+      const targetId = item.dataset.todoId;
+      if (!draggedTodoId || draggedTodoId === targetId) return;
+
+      // 「期限が近い順」モード中は、期限なしタスク同士のドロップのみ許可
+      if (sortMode === 'dueDate') {
+        const srcTodo = todos.find(t => t.id === draggedTodoId);
+        const dstTodo = todos.find(t => t.id === targetId);
+        if (!srcTodo || !dstTodo || srcTodo.dueDate || dstTodo.dueDate) return;
+      }
+
+      swapTodoOrder(draggedTodoId, targetId);
+    });
+  });
 }
 
 // アプリ起動
