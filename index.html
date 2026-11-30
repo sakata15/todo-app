@@ -85,7 +85,7 @@
         <input type="text" id="todo-input" placeholder="新しいタスクを入力..." required autocomplete="off"
           class="w-full text-base sm:text-lg font-medium text-stone-700 placeholder-stone-300 border-none focus:outline-none focus:ring-0 bg-transparent">
         
-        <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#f7ecef]">
+        <div class="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-[#f7ecef]">
           <div class="flex flex-wrap items-center gap-2">
             <!-- グループ選択 -->
             <div class="relative">
@@ -103,6 +103,19 @@
                 <option value="medium">優先度: 中</option>
                 <option value="high">優先度: 高</option>
                 <option value="low">優先度: 低</option>
+              </select>
+              <div class="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2 text-stone-400">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
+              </div>
+            </div>
+
+            <!-- 繰り返し選択 -->
+            <div class="relative">
+              <select id="todo-repeat" aria-label="繰り返し" class="appearance-none bg-[#fdf8f9] hover:bg-[#f8eff1] text-stone-600 text-xs font-medium rounded-lg pl-3 pr-7 py-1.5 border border-[#eddce0] focus:outline-none focus:border-[#d48c99] transition cursor-pointer">
+                <option value="none">繰り返しなし</option>
+                <option value="daily">毎日</option>
+                <option value="weekly">毎週</option>
+                <option value="monthly">毎月</option>
               </select>
               <div class="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2 text-stone-400">
                 <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"></path></svg>
@@ -212,19 +225,28 @@
           <label class="block text-xs font-semibold text-stone-500 mb-1">タスク内容</label>
           <input type="text" id="edit-text" required class="w-full rounded-xl border border-[#e8d4d9] px-3.5 py-2 text-sm text-stone-700 focus:outline-none focus:border-[#d48c99] focus:ring-2 focus:ring-[#f4d7dd]">
         </div>
-        <div class="grid grid-cols-2 gap-3">
+        <div class="grid grid-cols-3 gap-2.5">
           <div>
             <label class="block text-xs font-semibold text-stone-500 mb-1">グループ</label>
-            <select id="edit-group" class="w-full rounded-xl border border-[#e8d4d9] px-3 py-2 text-sm text-stone-700 focus:outline-none focus:border-[#d48c99] bg-white">
+            <select id="edit-group" class="w-full rounded-xl border border-[#e8d4d9] px-2.5 py-2 text-sm text-stone-700 focus:outline-none focus:border-[#d48c99] bg-white">
               <!-- JSで動的生成 -->
             </select>
           </div>
           <div>
             <label class="block text-xs font-semibold text-stone-500 mb-1">優先度</label>
-            <select id="edit-priority" class="w-full rounded-xl border border-[#e8d4d9] px-3 py-2 text-sm text-stone-700 focus:outline-none focus:border-[#d48c99] bg-white">
+            <select id="edit-priority" class="w-full rounded-xl border border-[#e8d4d9] px-2.5 py-2 text-sm text-stone-700 focus:outline-none focus:border-[#d48c99] bg-white">
               <option value="high">高</option>
               <option value="medium">中</option>
               <option value="low">低</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-stone-500 mb-1">繰り返し</label>
+            <select id="edit-repeat" class="w-full rounded-xl border border-[#e8d4d9] px-2.5 py-2 text-sm text-stone-700 focus:outline-none focus:border-[#d48c99] bg-white">
+              <option value="none">なし</option>
+              <option value="daily">毎日</option>
+              <option value="weekly">毎週</option>
+              <option value="monthly">毎月</option>
             </select>
           </div>
         </div>

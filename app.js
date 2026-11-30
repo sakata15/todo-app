@@ -47,6 +47,7 @@ const todoForm = document.getElementById('todo-form');
 const todoInput = document.getElementById('todo-input');
 const todoGroupSelect = document.getElementById('todo-group');
 const todoPriority = document.getElementById('todo-priority');
+const todoRepeat = document.getElementById('todo-repeat');
 const todoDueDate = document.getElementById('todo-due-date');
 const todoDueTime = document.getElementById('todo-due-time');
 const todoList = document.getElementById('todo-list');
@@ -85,6 +86,7 @@ const editId = document.getElementById('edit-id');
 const editText = document.getElementById('edit-text');
 const editGroupSelect = document.getElementById('edit-group');
 const editPriority = document.getElementById('edit-priority');
+const editRepeat = document.getElementById('edit-repeat');
 const editDueDate = document.getElementById('edit-due-date');
 const editDueTime = document.getElementById('edit-due-time');
 const cancelEditBtn = document.getElementById('cancel-edit-btn');
@@ -121,7 +123,31 @@ function registerServiceWorker() {
   }
 }
 
-// 並び替えモードの初期化と切り替え（手動順 -> 期限が近い順 -> 優先度が高い順）
+// 日付文字列の加算ヘルパー（繰り返し次回日計算用）
+function getNextDueDate(baseDateStr, repeatType) {
+  const base = baseDateStr ? new Date(baseDateStr + 'T00:00:00') : new Date();
+  if (isNaN(base.getTime())) return '';
+
+  if (repeatType === 'daily') {
+    base.setDate(base.getDate() + 1);
+  } else if (repeatType === 'weekly') {
+    base.setDate(base.getDate() + 7);
+  } else if (repeatType === 'monthly') {
+    const origDay = base.getDate();
+    base.setMonth(base.getMonth() + 1);
+    // 月末日調整（例: 1/31 -> 2/28）
+    if (base.getDate() < origDay) {
+      base.setDate(0);
+    }
+  }
+
+  const yyyy = base.getFullYear();
+  const mm = String(base.getMonth() + 1).padStart(2, '0');
+  const dd = String(base.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+// 並び替えモードの初期化と切り替え
 function initSortMode() {
   const saved = localStorage.getItem(SORT_MODE_KEY);
   if (saved === 'dueDate' || saved === 'priority' || saved === 'manual') {
@@ -163,7 +189,6 @@ sortToggleBtn.addEventListener('click', () => {
   renderTodos();
 });
 
-// 期限が近い順に並べるための比較値（タイムスタンプ）を計算
 function getDueTimestamp(todo) {
   if (!todo.dueDate) return Infinity;
   const timePart = todo.dueTime ? `${todo.dueTime}:00` : '23:59:59';
@@ -171,12 +196,10 @@ function getDueTimestamp(todo) {
   return isNaN(dt.getTime()) ? Infinity : dt.getTime();
 }
 
-// 優先度の重み取得
 function getPriorityRank(priority) {
   return PRIORITY_WEIGHT[priority] || 2;
 }
 
-// 表示用タスクリストの取得（フィルタリング＋ソート）
 function getDisplayTodos(scopedTodos) {
   const filtered = scopedTodos.filter(todo => {
     if (currentFilter === 'active') return !todo.completed;
@@ -205,7 +228,6 @@ function getDisplayTodos(scopedTodos) {
   });
 }
 
-// 2つのタスクが現在のソートモードにおいて手動入れ替え可能か判定
 function canSwapTodos(todoA, todoB) {
   if (!todoA || !todoB || todoA.id === todoB.id) return false;
   if (sortMode === 'manual') return true;
@@ -218,7 +240,6 @@ function canSwapTodos(todoA, todoB) {
   return false;
 }
 
-// タスクの順番入れ替え
 function swapTodoOrder(idA, idB) {
   if (!idA || !idB || idA === idB) return;
   const idxA = todos.findIndex(t => t.id === idA);
@@ -232,7 +253,6 @@ function swapTodoOrder(idA, idB) {
   renderTodos();
 }
 
-// ボタンによる上下移動
 function moveTodoRelative(todoId, direction) {
   const scopedTodos = currentGroup === 'all'
     ? todos
@@ -518,9 +538,9 @@ function loadTodos() {
     const now = new Date();
     const todayStr = now.toISOString().split('T')[0];
     todos = [
-      { id: '1', text: 'プロジェクトの企画書を作成する', groupId: 'work', priority: 'high', dueDate: todayStr, dueTime: '17:00', completed: false, completedAt: null, notified: false },
-      { id: '2', text: '週末のカフェの予約をする', groupId: 'private', priority: 'medium', dueDate: '', dueTime: '', completed: false, completedAt: null, notified: false },
-      { id: '3', text: 'コーヒー豆とミルクを買う', groupId: 'shopping', priority: 'low', dueDate: '', dueTime: '', completed: true, completedAt: now.toISOString(), notified: false }
+      { id: '1', text: 'プロジェクトの企画書を作成する', groupId: 'work', priority: 'high', repeat: 'none', dueDate: todayStr, dueTime: '17:00', completed: false, completedAt: null, notified: false },
+      { id: '2', text: '週末のカフェの予約をする', groupId: 'private', priority: 'medium', repeat: 'none', dueDate: '', dueTime: '', completed: false, completedAt: null, notified: false },
+      { id: '3', text: 'コーヒー豆とミルクを買う', groupId: 'shopping', priority: 'low', repeat: 'weekly', dueDate: '', dueTime: '', completed: true, completedAt: now.toISOString(), notified: false }
     ];
     saveTodos();
   }
@@ -618,6 +638,7 @@ todoForm.addEventListener('submit', (e) => {
     text: text,
     groupId: todoGroupSelect.value || (groups[0] ? groups[0].id : 'other'),
     priority: todoPriority.value,
+    repeat: todoRepeat.value || 'none',
     dueDate: dueDateVal,
     dueTime: dueTimeVal,
     completed: false,
@@ -638,20 +659,76 @@ todoForm.addEventListener('submit', (e) => {
   todoDueDate.value = '';
   todoDueTime.value = '';
   todoPriority.value = 'medium';
+  todoRepeat.value = 'none';
   todoInput.focus();
 });
 
-// 完了状態の切り替え（完了日時を記録・解除）
+// タスクのコピー（複製）
+function duplicateTodo(id) {
+  const target = todos.find(t => t.id === id);
+  if (!target) return;
+
+  const copiedTodo = {
+    ...target,
+    id: Date.now().toString() + '_' + Math.random().toString(36).slice(2, 6),
+    completed: false,
+    completedAt: null,
+    notified: false
+  };
+
+  // 元のタスクのすぐ上に挿入
+  const targetIdx = todos.findIndex(t => t.id === id);
+  if (targetIdx !== -1) {
+    todos.splice(targetIdx, 0, copiedTodo);
+  } else {
+    todos.unshift(copiedTodo);
+  }
+
+  saveTodos();
+  renderGroupControls();
+  renderTodos();
+  showToast('タスクをコピーして作成しました');
+}
+
+// 完了状態の切り替え（繰り返し設定があれば次回タスクを自動生成）
 function toggleTodo(id) {
+  let spawnedNextTodo = null;
+
   todos = todos.map(todo => {
     if (todo.id !== id) return todo;
     const nextCompleted = !todo.completed;
+    const repeatType = todo.repeat || 'none';
+
+    // 未完了 -> 完了 に切り替わり、かつ繰り返し設定があり、まだ次回分を生成していない場合
+    if (nextCompleted && repeatType !== 'none' && !todo.repeatSpawned) {
+      const nextDate = getNextDueDate(todo.dueDate, repeatType);
+      spawnedNextTodo = {
+        ...todo,
+        id: Date.now().toString() + '_' + Math.random().toString(36).slice(2, 6),
+        dueDate: nextDate,
+        completed: false,
+        completedAt: null,
+        notified: false,
+        repeatSpawned: false
+      };
+    }
+
     return {
       ...todo,
       completed: nextCompleted,
-      completedAt: nextCompleted ? new Date().toISOString() : null
+      completedAt: nextCompleted ? new Date().toISOString() : null,
+      repeatSpawned: nextCompleted && repeatType !== 'none' ? true : todo.repeatSpawned
     };
   });
+
+  if (spawnedNextTodo) {
+    todos.unshift(spawnedNextTodo);
+    const shortDate = spawnedNextTodo.dueDate
+      ? `${Number(spawnedNextTodo.dueDate.split('-')[1])}/${Number(spawnedNextTodo.dueDate.split('-')[2])}`
+      : '';
+    showToast(`次回のタスク（${shortDate}）を自動作成しました`);
+  }
+
   saveTodos();
   renderGroupControls();
   renderTodos();
@@ -701,6 +778,7 @@ function openEditModal(id) {
   editText.value = todo.text;
   editGroupSelect.value = groups.some(g => g.id === todo.groupId) ? todo.groupId : (groups[0]?.id || '');
   editPriority.value = todo.priority;
+  editRepeat.value = todo.repeat || 'none';
   editDueDate.value = todo.dueDate || '';
   editDueTime.value = todo.dueTime || '';
 
@@ -743,6 +821,7 @@ editForm.addEventListener('submit', (e) => {
       text,
       groupId: editGroupSelect.value,
       priority: editPriority.value,
+      repeat: editRepeat.value || 'none',
       dueDate: newDueDate,
       dueTime: newDueTime,
       notified: isDateTimeChanged ? false : todo.notified
@@ -998,6 +1077,27 @@ function getPriorityBadge(priority) {
   }
 }
 
+// 繰り返しバッジ
+function getRepeatBadge(repeat) {
+  if (!repeat || repeat === 'none') return '';
+  const labels = {
+    daily: '毎日',
+    weekly: '毎週',
+    monthly: '毎月'
+  };
+  const label = labels[repeat] || '';
+  if (!label) return '';
+
+  return `
+    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-[#f6f1f8] text-[#8a6899] border border-[#e8dced]">
+      <svg class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path>
+      </svg>
+      ${label}
+    </span>
+  `;
+}
+
 // グループバッジ
 function getGroupBadge(groupId) {
   const group = groups.find(g => g.id === groupId);
@@ -1206,14 +1306,21 @@ function renderTodos() {
             <div class="flex flex-wrap items-center gap-1.5 mt-1.5">
               ${getGroupBadge(todo.groupId)}
               ${getPriorityBadge(todo.priority)}
+              ${getRepeatBadge(todo.repeat)}
               ${formatDueDateTime(todo.dueDate, todo.dueTime, todo.completed)}
               ${formatCompletedAt(todo.completedAt, todo.completed)}
             </div>
           </div>
         </div>
 
-        <!-- アクションボタン -->
-        <div class="flex items-center gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity shrink-0">
+        <!-- アクションボタン（コピー・編集・削除） -->
+        <div class="flex items-center gap-0.5 sm:gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity shrink-0">
+          <button type="button" onclick="duplicateTodo('${todo.id}')" title="コピーして作成"
+            class="p-2 text-stone-400 hover:text-[#b56a78] hover:bg-[#faeff1] rounded-xl transition cursor-pointer">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"></path>
+            </svg>
+          </button>
           <button type="button" onclick="openEditModal('${todo.id}')" title="編集"
             class="p-2 text-stone-400 hover:text-[#b56a78] hover:bg-[#faeff1] rounded-xl transition cursor-pointer">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
