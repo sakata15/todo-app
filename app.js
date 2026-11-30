@@ -21,12 +21,19 @@ const DEFAULT_GROUPS = [
   { id: 'other', name: 'その他', color: 'mocha' }
 ];
 
+// 優先度の重み付け（数値が小さいほど上位）
+const PRIORITY_WEIGHT = {
+  high: 1,
+  medium: 2,
+  low: 3
+};
+
 // 状態変数
 let groups = [];
 let todos = [];
 let currentFilter = 'all';
 let currentGroup = 'all';
-let sortMode = 'manual'; // 'manual' | 'dueDate'
+let sortMode = 'manual'; // 'manual' | 'dueDate' | 'priority'
 let selectedNewGroupColor = 'rose';
 let editingGroupId = null;
 let editingGroupColor = 'rose';
@@ -114,10 +121,10 @@ function registerServiceWorker() {
   }
 }
 
-// 並び替えモードの初期化と切り替え
+// 並び替えモードの初期化と切り替え（手動順 -> 期限が近い順 -> 優先度が高い順）
 function initSortMode() {
   const saved = localStorage.getItem(SORT_MODE_KEY);
-  if (saved === 'dueDate' || saved === 'manual') {
+  if (saved === 'dueDate' || saved === 'priority' || saved === 'manual') {
     sortMode = saved;
   }
   updateSortButtonUI();
@@ -128,6 +135,10 @@ function updateSortButtonUI() {
     sortToggleBtn.classList.remove('bg-white', 'text-stone-600', 'border-[#ebd5da]');
     sortToggleBtn.classList.add('bg-[#faeff1]', 'text-[#b56a78]', 'border-[#dfa4b0]');
     sortLabel.textContent = '期限が近い順';
+  } else if (sortMode === 'priority') {
+    sortToggleBtn.classList.remove('bg-white', 'text-stone-600', 'border-[#ebd5da]');
+    sortToggleBtn.classList.add('bg-[#faeff1]', 'text-[#b56a78]', 'border-[#dfa4b0]');
+    sortLabel.textContent = '優先度が高い順';
   } else {
     sortToggleBtn.classList.add('bg-white', 'text-stone-600', 'border-[#ebd5da]');
     sortToggleBtn.classList.remove('bg-[#faeff1]', 'text-[#b56a78]', 'border-[#dfa4b0]');
@@ -136,19 +147,33 @@ function updateSortButtonUI() {
 }
 
 sortToggleBtn.addEventListener('click', () => {
-  sortMode = sortMode === 'manual' ? 'dueDate' : 'manual';
+  if (sortMode === 'manual') {
+    sortMode = 'dueDate';
+    showToast('期限が近い順に並び替えました');
+  } else if (sortMode === 'dueDate') {
+    sortMode = 'priority';
+    showToast('優先度が高い順に並び替えました');
+  } else {
+    sortMode = 'manual';
+    showToast('手動の並び順に戻しました');
+  }
+
   localStorage.setItem(SORT_MODE_KEY, sortMode);
   updateSortButtonUI();
   renderTodos();
-  showToast(sortMode === 'dueDate' ? '期限が近い順に並び替えました' : '手動の並び順に戻しました');
 });
 
 // 期限が近い順に並べるための比較値（タイムスタンプ）を計算
 function getDueTimestamp(todo) {
-  if (!todo.dueDate) return Infinity; // 期限なしは一番後ろ
+  if (!todo.dueDate) return Infinity;
   const timePart = todo.dueTime ? `${todo.dueTime}:00` : '23:59:59';
   const dt = new Date(`${todo.dueDate}T${timePart}`);
   return isNaN(dt.getTime()) ? Infinity : dt.getTime();
+}
+
+// 優先度の重み取得
+function getPriorityRank(priority) {
+  return PRIORITY_WEIGHT[priority] || 2;
 }
 
 // 表示用タスクリストの取得（フィルタリング＋ソート）
@@ -163,13 +188,37 @@ function getDisplayTodos(scopedTodos) {
     return filtered;
   }
 
-  // 'dueDate' モード：期限ありを昇順にし、期限なしは元の手動順を保ったまま下に配置
+  if (sortMode === 'dueDate') {
+    return [...filtered].sort((a, b) => {
+      const timeA = getDueTimestamp(a);
+      const timeB = getDueTimestamp(b);
+      if (timeA === timeB) return 0;
+      return timeA - timeB;
+    });
+  }
+
+  // 'priority' モード：高 -> 中 -> 低 の順（同じ優先度内では元の手動順を維持）
   return [...filtered].sort((a, b) => {
-    const timeA = getDueTimestamp(a);
-    const timeB = getDueTimestamp(b);
-    if (timeA === timeB) return 0; // 両方期限なし、または同じ日時は元の並び順を維持
-    return timeA - timeB;
+    const rankA = getPriorityRank(a.priority);
+    const rankB = getPriorityRank(b.priority);
+    if (rankA === rankB) return 0;
+    return rankA - rankB;
   });
+}
+
+// 2つのタスクが現在のソートモードにおいて手動入れ替え可能か判定
+function canSwapTodos(todoA, todoB) {
+  if (!todoA || !todoB || todoA.id === todoB.id) return false;
+  if (sortMode === 'manual') return true;
+  if (sortMode === 'dueDate') {
+    // 期限なしタスク同士のみ入れ替え可能
+    return !todoA.dueDate && !todoB.dueDate;
+  }
+  if (sortMode === 'priority') {
+    // 同じ優先度同士のみ入れ替え可能
+    return getPriorityRank(todoA.priority) === getPriorityRank(todoB.priority);
+  }
+  return false;
 }
 
 // タスクの順番入れ替え（idA を idB の位置に移動）
@@ -200,10 +249,7 @@ function moveTodoRelative(todoId, direction) {
   const currentTodo = displayList[currentIndex];
   const targetTodo = displayList[targetIndex];
 
-  // 「期限が近い順」のときは、期限なしタスク同士のみ入れ替え許可
-  if (sortMode === 'dueDate' && (currentTodo.dueDate || targetTodo.dueDate)) {
-    return;
-  }
+  if (!canSwapTodos(currentTodo, targetTodo)) return;
 
   swapTodoOrder(currentTodo.id, targetTodo.id);
 }
@@ -1088,9 +1134,13 @@ function renderTodos() {
     // 並び替え可否判定
     // ・手動順モード：すべてのタスクを自由に上下移動可能
     // ・期限が近い順モード：期限がないタスク同士のみ上下移動可能
-    const isMovableItem = sortMode === 'manual' || !todo.dueDate;
-    const canMoveUp = isMovableItem && prevTodo && (sortMode === 'manual' || !prevTodo.dueDate);
-    const canMoveDown = isMovableItem && nextTodo && (sortMode === 'manual' || !nextTodo.dueDate);
+    // ・優先度が高い順モード：同じ優先度のタスク同士のみ上下移動可能
+    const canMoveUp = canSwapTodos(todo, prevTodo);
+    const canMoveDown = canSwapTodos(todo, nextTodo);
+    const isMovableItem =
+      sortMode === 'manual' ||
+      (sortMode === 'dueDate' && !todo.dueDate) ||
+      (sortMode === 'priority' && (canMoveUp || canMoveDown));
 
     const reorderControlsHtml = isMovableItem ? `
       <div class="flex flex-col items-center justify-center shrink-0 -ml-1 mr-0.5 text-stone-300">
@@ -1184,6 +1234,10 @@ function attachDragAndDropEvents() {
     item.addEventListener('dragover', (e) => {
       e.preventDefault();
       if (!draggedTodoId || draggedTodoId === item.dataset.todoId) return;
+      const srcTodo = todos.find(t => t.id === draggedTodoId);
+      const dstTodo = todos.find(t => t.id === item.dataset.todoId);
+      if (!canSwapTodos(srcTodo, dstTodo)) return;
+
       item.classList.add('border-[#d48c99]', 'bg-[#fdf6f8]');
     });
 
@@ -1197,12 +1251,9 @@ function attachDragAndDropEvents() {
       const targetId = item.dataset.todoId;
       if (!draggedTodoId || draggedTodoId === targetId) return;
 
-      // 「期限が近い順」モード中は、期限なしタスク同士のドロップのみ許可
-      if (sortMode === 'dueDate') {
-        const srcTodo = todos.find(t => t.id === draggedTodoId);
-        const dstTodo = todos.find(t => t.id === targetId);
-        if (!srcTodo || !dstTodo || srcTodo.dueDate || dstTodo.dueDate) return;
-      }
+      const srcTodo = todos.find(t => t.id === draggedTodoId);
+      const dstTodo = todos.find(t => t.id === targetId);
+      if (!canSwapTodos(srcTodo, dstTodo)) return;
 
       swapTodoOrder(draggedTodoId, targetId);
     });
