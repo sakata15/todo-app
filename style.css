@@ -45,3 +45,17 @@ body {
   -ms-overflow-style: none;
   scrollbar-width: none;
 }
+
+/* デフォルト（PCなど）ではカスタムラベルを確実に隠し、ブラウザ標準の入力欄をそのまま使う */
+.ios-placeholder {
+  display: none !important;
+}
+
+/* iPhone / iPad（.is-ios クラス付与時）のみ、未入力時にカスタムラベルを表示 */
+.is-ios .ios-datetime-input:not(:valid) + .ios-placeholder {
+  display: flex !important;
+}
+
+.is-ios .ios-datetime-input:valid + .ios-placeholder {
+  display: none !important;
+}
