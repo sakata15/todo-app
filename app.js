@@ -5,14 +5,20 @@ const NOTIF_ENABLED_KEY = 'modern_jp_todo_notif_enabled_v1';
 const SORT_MODE_KEY = 'modern_jp_todo_sort_mode_v1';
 const HIDE_COMPLETED_KEY = 'modern_jp_todo_hide_completed_v1';
 
-// カラーパレット定義（優しいくすみパステル系）
+// カラーパレット定義（優しいくすみパステル系・全12色）
 const GROUP_COLORS = [
   { id: 'rose', name: 'くすみピンク', dot: 'bg-[#d48c99]', badge: 'bg-[#faeff1] text-[#b56a78] border-[#f0dce0]' },
-  { id: 'lavender', name: 'ラベンダーローズ', dot: 'bg-[#b594c4]', badge: 'bg-[#f6f1f8] text-[#8a6899] border-[#e8dced]' },
+  { id: 'coral', name: 'コーラルピンク', dot: 'bg-[#e38c84]', badge: 'bg-[#fdf1f0] text-[#c2635b] border-[#f5dcd9]' },
   { id: 'peach', name: 'ピーチベージュ', dot: 'bg-[#dfa086]', badge: 'bg-[#fcf3ef] text-[#b57358] border-[#f2dfd6]' },
+  { id: 'marigold', name: 'マリーゴールド', dot: 'bg-[#d9b26f]', badge: 'bg-[#fbf6ec] text-[#9e7838] border-[#f0e4cc]' },
   { id: 'sage', name: 'セージグリーン', dot: 'bg-[#8fb39e]', badge: 'bg-[#f1f6f3] text-[#5e856f] border-[#dce8e1]' },
+  { id: 'mint', name: 'ミントグリーン', dot: 'bg-[#7db8b0]', badge: 'bg-[#eef6f5] text-[#4c877f] border-[#d5e8e5]' },
   { id: 'sky', name: 'ダスティブルー', dot: 'bg-[#8aa9c4]', badge: 'bg-[#f0f5f9] text-[#5c7c99] border-[#dce6ef]' },
-  { id: 'mocha', name: 'モカベージュ', dot: 'bg-[#b39b8d]', badge: 'bg-[#f7f3f1] text-[#856d5f] border-[#e8dfd9]' }
+  { id: 'ice', name: 'アイスブルー', dot: 'bg-[#85b6cf]', badge: 'bg-[#eef6fa] text-[#52829c] border-[#d5e7f0]' },
+  { id: 'lavender', name: 'ラベンダーローズ', dot: 'bg-[#b594c4]', badge: 'bg-[#f6f1f8] text-[#8a6899] border-[#e8dced]' },
+  { id: 'lilac', name: 'ライラック', dot: 'bg-[#9b96c9]', badge: 'bg-[#f3f2f9] text-[#6d689c] border-[#e0dff0]' },
+  { id: 'mocha', name: 'モカベージュ', dot: 'bg-[#b39b8d]', badge: 'bg-[#f7f3f1] text-[#856d5f] border-[#e8dfd9]' },
+  { id: 'charcoal', name: 'チャコールグレー', dot: 'bg-[#8e8a8c]', badge: 'bg-[#f4f3f4] text-[#615d5f] border-[#e3e1e2]' }
 ];
 
 const DEFAULT_GROUPS = [
@@ -35,7 +41,7 @@ let todos = [];
 let currentFilter = 'all';
 let currentGroup = 'all';
 let sortMode = 'manual'; // 'manual' | 'dueDate' | 'priority'
-let hideCompletedInAll = false; // 「すべて」表示時に完了済みを折りたたむか
+let hideCompletedInAll = false;
 let selectedNewGroupColor = 'rose';
 let editingGroupId = null;
 let editingGroupColor = 'rose';
@@ -130,9 +136,21 @@ function setupDateTimeInputs() {
   });
 }
 
+// グループタブのPCマウスホイール横スクロール対応
+function setupGroupTabsHorizontalScroll() {
+  if (!groupTabsContainer) return;
+  groupTabsContainer.addEventListener('wheel', (e) => {
+    if (groupTabsContainer.scrollWidth > groupTabsContainer.clientWidth && e.deltaY !== 0) {
+      e.preventDefault();
+      groupTabsContainer.scrollLeft += e.deltaY;
+    }
+  }, { passive: false });
+}
+
 // 初期化
 function init() {
   setupDateTimeInputs();
+  setupGroupTabsHorizontalScroll();
   displayCurrentDate();
   loadGroups();
   loadTodos();
@@ -302,7 +320,6 @@ function moveTodoRelative(todoId, direction) {
     ? todos
     : todos.filter(t => t.groupId === currentGroup);
 
-  // 「すべて」タブ表示時は未完了グループ内・完了済みグループ内でそれぞれ移動する
   let displayList;
   if (currentFilter === 'all') {
     const activeList = sortTodoList(scopedTodos.filter(t => !t.completed));
@@ -655,6 +672,12 @@ function renderGroupControls() {
       }
       renderGroupControls();
       renderTodos();
+
+      // クリックしたタブが見切れている場合は中央付近にスムーズスクロール
+      const updatedBtn = groupTabsContainer.querySelector(`.group-tab[data-group="${currentGroup}"]`);
+      if (updatedBtn && typeof updatedBtn.scrollIntoView === 'function') {
+        updatedBtn.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+      }
     });
   });
 
@@ -952,8 +975,8 @@ function renderManageGroupList() {
             <input type="text" id="edit-group-name-input" value="${escapeHtml(g.name)}" maxlength="15"
               class="flex-1 rounded-lg border border-[#e8d4d9] bg-white px-2.5 py-1 text-sm text-stone-700 focus:outline-none focus:border-[#d48c99]">
           </div>
-          <div class="flex items-center justify-between gap-2">
-            <div class="flex items-center gap-1.5">
+          <div class="flex items-end justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-1.5 flex-1">
               ${GROUP_COLORS.map(c => `
                 <button type="button" data-edit-color="${c.id}" title="${c.name}"
                   class="edit-color-opt w-4 h-4 rounded-full ${c.dot} transition cursor-pointer ${
@@ -1372,7 +1395,6 @@ function renderTodos() {
     clearCompletedBtn.classList.add('hidden');
   }
 
-  // 「すべて」タブ表示時は、未完了を上に表示し、その下に完了済み開閉バー＆完了済みリストを配置
   if (currentFilter === 'all') {
     const activeTodos = sortTodoList(scopedTodos.filter(t => !t.completed));
     const completedTodos = sortTodoList(scopedTodos.filter(t => t.completed));
@@ -1424,7 +1446,6 @@ function renderTodos() {
     return;
   }
 
-  // 「未完了」「完了」タブ表示時
   const filteredTodos = getDisplayTodos(scopedTodos);
 
   if (filteredTodos.length === 0) {
